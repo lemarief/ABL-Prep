@@ -1,3 +1,6 @@
+# Copyright Inria, 2026
+# SPDX-License-Identifier: EUPL-1.2-or-later
+#
 #!/usr/bin/env python3
 """
 Download the ERA5 fields required by the ABL preprocessing workflow.

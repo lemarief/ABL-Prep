@@ -1,3 +1,6 @@
+# Copyright Inria, 2026
+# SPDX-License-Identifier: EUPL-1.2-or-later
+#
 from __future__ import annotations
 
 import json
