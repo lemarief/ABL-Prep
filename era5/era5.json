@@ -42,7 +42,7 @@
 
   "grid_resolution": 0.28125,
 
-  "single_grib_file": false,
+  "single_ncdf_file": false,
 
   "output_dir": "../data"
 }

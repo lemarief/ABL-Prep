@@ -88,7 +88,7 @@ def validate_config(config: dict[str, Any]) -> None:
         "surface_fields",
         "flux_fields",
         "grid_resolution",
-        "single_grib_file",
+        "single_ncdf_file",
         "output_dir",
     }
 
@@ -194,9 +194,9 @@ def validate_config(config: dict[str, Any]) -> None:
                 f"{key} must be a non-empty list."
             )
 
-    if not isinstance(config["single_grib_file"], bool):
+    if not isinstance(config["single_ncdf_file"], bool):
         raise ValueError(
-            "single_grib_file must be a boolean."
+            "single_ncdf_file must be a boolean."
         )
 
 
@@ -599,7 +599,7 @@ def download_per_analysis_time(
     Download separate NetCDF files for each analysis time.
 
     This preserves the behavior of the original
-    ``single_grib_file=False`` branch:
+    ``single_ncdf_file=False`` branch:
 
     * model-level u/v/t/q;
     * lnsp;
@@ -701,9 +701,8 @@ def download_era5(
     if client is None:
         client = cdsapi.Client()
 
-    # ``single_grib_file`` is kept for backward compatibility with the
-    # existing JSON configuration; it now means one NetCDF file per field group.
-    if config["single_grib_file"]:
+    # ``single_ncdf_file`` means one NetCDF file per field group.
+    if config["single_ncdf_file"]:
         download_single_files(
             client,
             config,
