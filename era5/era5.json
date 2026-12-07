@@ -1,0 +1,48 @@
+{
+  "start_date": "2011-09-02T00:00:00",
+  "end_date": "2011-09-03T18:00:00",
+
+  "period_in_hours": 6,
+
+  "lat_min": 20.0,
+  "lat_max": 50.0,
+  "lon_min": -90.0,
+  "lon_max": -30.0,
+
+  "model_level_min": 98,
+  "model_level_max": 137,
+
+  "model_fields": [
+    "u",
+    "v",
+    "t",
+    "q"
+  ],
+
+  "surface_fields": [
+    "z",
+    "lsm",
+    "sst",
+    "instantaneous_eastward_turbulent_surface_stress",
+    "instantaneous_northward_turbulent_surface_stress",
+    "231",
+    "232",
+    "forecast_surface_roughness",
+    "boundary_layer_height",
+    "friction_velocity"
+  ],
+
+  "flux_fields": [
+    "228",
+    "176",
+    "177",
+    "175",
+    "169"
+  ],
+
+  "grid_resolution": 0.28125,
+
+  "single_grib_file": false,
+
+  "output_dir": "../data"
+}
