@@ -4,11 +4,13 @@
 
   "period_in_hours": 6,
 
+  "_comment_grid": "To recover global fields : lat_min: -90.0, lat_max: 90.0, lon_min: -180.0, lon_max: 180.0",
   "lat_min": 20.0,
   "lat_max": 50.0,
   "lon_min": -90.0,
   "lon_max": -30.0,
 
+  "_comment_levels": "Level 98 is around 4km in altitude, may be adapted for shallower ABL configurations",
   "model_level_min": 98,
   "model_level_max": 137,
 
@@ -42,7 +44,7 @@
 
   "grid_resolution": 0.28125,
 
-  "single_ncdf_file": false,
+  "single_ncdf_file": true,
 
   "output_dir": "../data"
 }
