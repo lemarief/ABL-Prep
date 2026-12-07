@@ -5,5 +5,5 @@
   "theta_s": 2.5,
   "force_z1": true,
   "z1": 10.0,
-  "outfile": "dom_cfg_abl_old.nc"
+  "outfile": "dom_cfg_abl.nc"
 }

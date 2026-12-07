@@ -369,7 +369,7 @@ def load_config(filename: str | Path) -> dict:
 
 def main() -> None:
     """Command-line entry point."""
-    config_file = Path("Abl_vgrid_config.json")
+    config_file = Path("vgrid.json")
     config = load_config(config_file)
 
     ght, ghw, e3t, e3w, theta_s = init_target_grid(
