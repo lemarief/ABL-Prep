@@ -1,0 +1,42 @@
+{
+  "era5_config": "../era5/era5.json",
+  "data_dir": "../data",
+  "hybrid_coefficients": "../data/era5_l137_hybrid_coefficients.npz",
+  "abl_grid": "../vgrid/dom_cfg_abl.nc",
+
+  "vertical_remapping": {
+    "theta": "conservative_monotone_plm",
+    "qv": "conservative_monotone_plm",
+    "u": "pchip",
+    "v": "pchip",
+    "qv_floor": 0.0
+  },
+
+  "thermodynamics": {
+    "mixture": "dry_air_plus_water_vapour",
+    "phase_change": false,
+    "exner_location": "ght",
+    "density_location": "ght"
+  },
+
+  "land_extrapolation": {
+    "enabled": true,
+    "method": "nearest_ocean",
+    "ocean_lsm_max": 0.5
+  },
+
+  "output": {
+    "directory": "../final",
+    "filename_prefix": "ABL_ERA5",
+    "one_file_per_day": true,
+    "auxiliary_surface_method": "copy_first_level",
+    "float_precision": "float32",
+    "compression": true,
+    "compression_level": 2,
+    "time_unlimited": true
+  },
+
+  "diagnostics": {
+    "verbose": true
+  }
+}
