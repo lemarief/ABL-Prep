@@ -6,7 +6,7 @@
 
   "_comment_grid": "To recover global fields : lat_min: -90.0, lat_max: 90.0, lon_min: -180.0, lon_max: 180.0",
   "lat_min": 20.0,
-  "lat_max": 70.0,
+  "lat_max": 60.0,
   "lon_min": -90.0,
   "lon_max": -30.0,
 
