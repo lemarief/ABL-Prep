@@ -6,7 +6,7 @@
 
   "_comment_grid": "To recover global fields : lat_min: -90.0, lat_max: 90.0, lon_min: -180.0, lon_max: 180.0",
   "lat_min": 20.0,
-  "lat_max": 50.0,
+  "lat_max": 70.0,
   "lon_min": -90.0,
   "lon_max": -30.0,
 
@@ -25,13 +25,11 @@
     "z",
     "lsm",
     "sst",
+    "sea_ice_cover",
     "instantaneous_eastward_turbulent_surface_stress",
     "instantaneous_northward_turbulent_surface_stress",
     "231",
-    "232",
-    "forecast_surface_roughness",
-    "boundary_layer_height",
-    "friction_velocity"
+    "232"
   ],
 
   "flux_fields": [
