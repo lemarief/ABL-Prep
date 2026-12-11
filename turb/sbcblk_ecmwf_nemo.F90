@@ -30,7 +30,7 @@ module sbcblk_ecmwf_python
 contains
 
    subroutine turb_ecmwf_c(nx, ny, niter, z, ts, theta_air, qs, qair, wind, &
-                           cd, ch, ce, ub) bind(C, name="turb_ecmwf_c")
+                           cd, ch, ce, ub, z0_out) bind(C, name="turb_ecmwf_c")
       !! C-interoperable entry point.
       !!
       !! One time record is processed per call.  All two-dimensional arrays
@@ -47,14 +47,15 @@ contains
       real(c_double), intent(out) :: ch(nx, ny)
       real(c_double), intent(out) :: ce(nx, ny)
       real(c_double), intent(out) :: ub(nx, ny)
+      real(c_double), intent(out) :: z0_out(nx, ny)
 
       call turb_ecmwf_core(nx, ny, niter, z, ts, theta_air, qs, qair, wind, &
-                           cd, ch, ce, ub)
+                           cd, ch, ce, ub, z0_out)
    end subroutine turb_ecmwf_c
 
 
    subroutine turb_ecmwf_core(nx, ny, niter, z, ts, theta_air, qs, qair, wind, &
-                              cd, ch, ce, ub)
+                              cd, ch, ce, ub, z0_out)
       !! Stand-alone ECMWF bulk transfer-coefficient algorithm extracted from
       !! NEMO sbcblk_algo_ecmwf.F90 for the restricted case zt == zu.
       !!
@@ -73,6 +74,7 @@ contains
       real(wp), intent(out) :: ch(nx, ny)
       real(wp), intent(out) :: ce(nx, ny)
       real(wp), intent(out) :: ub(nx, ny)
+      real(wp), intent(out) :: z0_out(nx, ny)
 
       integer :: i, j, iter
       real(wp) :: t_air, qa
@@ -176,6 +178,10 @@ contains
 
             fq = log(zz/z0q) - psi_h_ecmwf(zz*linv) + psi_h_ecmwf(z0q*linv)
             ce(i,j) = max(vkarmn2/(fm*fq), cx_min)
+
+            ! Return the final aerodynamic roughness length actually used
+            ! by the converged ECMWF bulk iteration.
+            z0_out(i,j) = z0
 
          end do
       end do
