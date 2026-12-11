@@ -22,7 +22,14 @@
   "land_extrapolation": {
     "enabled": true,
     "method": "nearest_ocean",
-    "ocean_lsm_max": 0.5
+    "ocean_lsm_max": 0.5,
+    "extrapolate_surface_pressure": true
+  },
+
+  "surface_pressure_filter": {
+    "enabled": true,
+    "sigma_gridpoints": 1.5,
+    "truncate": 3.0
   },
 
   "output": {

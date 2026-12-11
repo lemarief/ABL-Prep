@@ -14,7 +14,7 @@ For each ERA5 time record the script performs, in memory:
   A. reconstruct the ERA5 hybrid vertical geometry;
   B. remap u, v, theta and qv onto the ABL finite-volume grid;
   C. diagnose Exner pressure and moist-air density on ABL cell centers;
-  D. extrapolate the nearest ocean column over land;
+  D. extrapolate the nearest ocean column over land, including ERA5 SST;
   E. append the result directly to the daily production NetCDF file.
 
 No intermediate NetCDF file is written by default. The processing is done one
@@ -34,6 +34,7 @@ from typing import Iterator
 import numpy as np
 import xarray as xr
 from netCDF4 import Dataset
+from scipy.ndimage import gaussian_filter
 from scipy.spatial import cKDTree
 
 try:
@@ -120,6 +121,20 @@ def validate_config(config: dict) -> None:
         method = str(land.get("method", "nearest_ocean")).lower()
         if method != "nearest_ocean":
             raise ValueError("Only land_extrapolation.method='nearest_ocean' is supported.")
+
+    ps_filter = config.get("surface_pressure_filter", {})
+    if bool(ps_filter.get("enabled", False)):
+        sigma = float(ps_filter.get("sigma_gridpoints", 1.0))
+        truncate = float(ps_filter.get("truncate", 3.0))
+        if sigma <= 0.0:
+            raise ValueError("surface_pressure_filter.sigma_gridpoints must be > 0.")
+        if truncate <= 0.0:
+            raise ValueError("surface_pressure_filter.truncate must be > 0.")
+        if not bool(land.get("enabled", True)):
+            raise ValueError(
+                "surface_pressure_filter requires land_extrapolation.enabled=true "
+                "so that the permanent marine mask is available."
+            )
 
 
 # -----------------------------------------------------------------------------
@@ -227,6 +242,8 @@ class Era5TimeSlice:
     t: xr.DataArray
     q: xr.DataArray
     lnsp: xr.DataArray
+    sst: xr.DataArray
+    sea_ice_cover: xr.DataArray
 
 
 def _find_single_file(data_dir: Path, pattern: str) -> Path:
@@ -277,6 +294,16 @@ def iter_grouped_files(data_dir: Path) -> Iterator[Era5TimeSlice]:
         ds_sfc = check_same_grid(ds_ml, ds_sfc, name="surface")
 
         u_name, v_name, t_name, q_name, lnsp_name = _names(ds_ml, ds_lnsp)
+        sst_name = find_name(
+            ds_sfc,
+            ("sst", "sea_surface_temperature"),
+            kind="sea-surface temperature",
+        )
+        sea_ice_name = find_name(
+            ds_sfc,
+            ("siconc", "ci", "sea_ice_cover", "sea_ice_area_fraction"),
+            kind="sea-ice area fraction",
+        )
 
         times = np.asarray(ds_ml.time.values)
         if "time" in ds_lnsp.coords:
@@ -295,6 +322,16 @@ def iter_grouped_files(data_dir: Path) -> Iterator[Era5TimeSlice]:
                     ds_lnsp[lnsp_name].sel(time=time)
                     if "time" in ds_lnsp[lnsp_name].dims
                     else ds_lnsp[lnsp_name]
+                ),
+                sst=(
+                    ds_sfc[sst_name].sel(time=time)
+                    if "time" in ds_sfc[sst_name].dims
+                    else ds_sfc[sst_name]
+                ),
+                sea_ice_cover=(
+                    ds_sfc[sea_ice_name].sel(time=time)
+                    if "time" in ds_sfc[sea_ice_name].dims
+                    else ds_sfc[sea_ice_name]
                 ),
             )
 
@@ -327,6 +364,16 @@ def iter_per_time_files(data_dir: Path) -> Iterator[Era5TimeSlice]:
             ds_sfc = check_same_grid(ds_ml, ds_sfc, name=f"surface {suffix}")
 
             u_name, v_name, t_name, q_name, lnsp_name = _names(ds_ml, ds_lnsp)
+            sst_name = find_name(
+                ds_sfc,
+                ("sst", "sea_surface_temperature"),
+                kind="sea-surface temperature",
+            )
+            sea_ice_name = find_name(
+                ds_sfc,
+                ("siconc", "ci", "sea_ice_cover", "sea_ice_area_fraction"),
+                kind="sea-ice area fraction",
+            )
 
             if "time" in ds_ml.coords:
                 time_values = np.asarray(ds_ml.time.values).reshape(-1)
@@ -346,6 +393,8 @@ def iter_per_time_files(data_dir: Path) -> Iterator[Era5TimeSlice]:
                 t=first_time(ds_ml[t_name]),
                 q=first_time(ds_ml[q_name]),
                 lnsp=first_time(ds_lnsp[lnsp_name]),
+                sst=first_time(ds_sfc[sst_name]),
+                sea_ice_cover=first_time(ds_sfc[sea_ice_name]),
             )
 
 
@@ -1030,6 +1079,121 @@ def extrapolate_3d_field(
     return result
 
 
+def extrapolate_2d_field(
+    field: np.ndarray,
+    ocean_mask: np.ndarray,
+    nearest_ocean_flat: np.ndarray,
+) -> np.ndarray:
+    """Fill land points of a surface field from the nearest ocean point."""
+    ny, nx = field.shape
+    result = np.asarray(field, dtype=np.float32).copy()
+    flat = result.reshape(ny * nx)
+    ocean_flat = ocean_mask.ravel()
+    land_indices = np.flatnonzero(~ocean_flat)
+    source_indices = nearest_ocean_flat.ravel()[land_indices]
+    flat[land_indices] = flat[source_indices]
+    return result
+
+
+def is_global_longitude_grid(lon: np.ndarray) -> bool:
+    """Return True when the longitude coordinate covers essentially 360 degrees."""
+    lon = np.asarray(lon, dtype=np.float64)
+    if lon.size < 2:
+        return False
+    dlon = float(np.median(np.diff(lon)))
+    coverage = float(lon[-1] - lon[0] + abs(dlon))
+    return coverage >= 359.0
+
+
+def masked_filter_log_surface_pressure(
+    surface_pressure: np.ndarray,
+    marine_mask: np.ndarray,
+    lon: np.ndarray,
+    *,
+    sigma_gridpoints: float = 1.0,
+    truncate: float = 3.0,
+) -> np.ndarray:
+    """
+    Gaussian-filter ln(surface pressure) using marine points only.
+
+    The normalized masked convolution is
+
+        G(M ln(ps)) / G(M)
+
+    where M is one only on finite marine points.  Land values therefore never
+    enter the filter.  The returned field is defined only on marine points;
+    permanent land is NaN.  Longitude is periodic for a global grid.
+    """
+    ps = np.asarray(surface_pressure, dtype=np.float64)
+    mask = np.asarray(marine_mask, dtype=bool)
+    if ps.shape != mask.shape:
+        raise ValueError(
+            f"surface pressure shape {ps.shape} differs from marine mask {mask.shape}."
+        )
+
+    valid = mask & np.isfinite(ps) & (ps > 0.0)
+    if not np.any(valid):
+        raise RuntimeError("No finite positive marine surface pressure values to filter.")
+
+    logp_weighted = np.zeros_like(ps, dtype=np.float64)
+    logp_weighted[valid] = np.log(ps[valid])
+    weights = valid.astype(np.float64)
+
+    lon_mode = "wrap" if is_global_longitude_grid(lon) else "nearest"
+    mode = ("nearest", lon_mode)
+
+    numerator = gaussian_filter(
+        logp_weighted, sigma=sigma_gridpoints, mode=mode, truncate=truncate
+    )
+    denominator = gaussian_filter(
+        weights, sigma=sigma_gridpoints, mode=mode, truncate=truncate
+    )
+
+    result = np.full_like(ps, np.nan, dtype=np.float64)
+    usable = mask & (denominator > 1.0e-12)
+    result[usable] = np.exp(numerator[usable] / denominator[usable])
+    return result
+
+
+def extrapolate_sst_over_land_only(
+    sst: np.ndarray,
+    lat: np.ndarray,
+    lon: np.ndarray,
+    marine_mask: np.ndarray,
+) -> np.ndarray:
+    """
+    Fill SST only over permanent land points.
+
+    Marine ERA5 values are never replaced, including in seasonally ice-covered
+    regions.  Land targets are filled from the nearest marine grid point whose
+    ERA5 SST is finite at the current analysis time.  This preserves the local
+    seasonal sea-ice/SST information on every marine column.
+    """
+    field = np.asarray(sst, dtype=np.float64)
+
+    if field.shape != marine_mask.shape:
+        raise ValueError(
+            f"SST shape {field.shape} is inconsistent with marine mask "
+            f"shape {marine_mask.shape}."
+        )
+
+    valid_source = marine_mask & np.isfinite(field)
+    if not np.any(valid_source):
+        raise RuntimeError(
+            "No finite marine SST values are available for this ERA5 time."
+        )
+
+    nearest_valid_flat, _ = build_nearest_ocean_map(lat, lon, valid_source)
+
+    result = np.asarray(field, dtype=np.float32).copy()
+    flat = result.ravel()
+    land_indices = np.flatnonzero(~marine_mask.ravel())
+    source_indices = nearest_valid_flat.ravel()[land_indices]
+    flat[land_indices] = flat[source_indices]
+
+    return result
+
+
 # -----------------------------------------------------------------------------
 # Stage E: direct daily NetCDF writer
 # -----------------------------------------------------------------------------
@@ -1043,6 +1207,7 @@ class DailyForcingWriter:
         lon: np.ndarray,
         ght: np.ndarray,
         grid_attrs: dict,
+        lsm: np.ndarray | None = None,
         *,
         compression_level: int = 2,
         auxiliary_surface_method: str = "copy_first_level",
@@ -1053,6 +1218,7 @@ class DailyForcingWriter:
         self.lon = lon
         self.ght = ght
         self.grid_attrs = grid_attrs
+        self.lsm = None if lsm is None else np.asarray(lsm, dtype=np.float32)
         self.compression_level = compression_level
         self.auxiliary_surface_method = auxiliary_surface_method
         self.current_day = None
@@ -1137,6 +1303,60 @@ class DailyForcingWriter:
             var.long_name = long_name
             var.units = units
 
+        sst_var = nc.createVariable(
+            "sst",
+            "f4",
+            ("time", "lat", "lon"),
+            zlib=True,
+            complevel=self.compression_level,
+            fill_value=np.float32(np.nan),
+        )
+        sst_var.standard_name = "sea_surface_temperature"
+        sst_var.long_name = "ERA5 sea-surface temperature; marine values preserved, land filled from nearest valid marine SST"
+        sst_var.units = "K"
+
+        sp_var = nc.createVariable(
+            "sp",
+            "f4",
+            ("time", "lat", "lon"),
+            zlib=True,
+            complevel=self.compression_level,
+            fill_value=np.float32(np.nan),
+        )
+        sp_var.standard_name = "surface_air_pressure"
+        sp_var.long_name = "ERA5 surface pressure; optional nearest-marine extrapolation over permanent land"
+        sp_var.units = "Pa"
+
+        siconc_var = nc.createVariable(
+            "siconc",
+            "f4",
+            ("time", "lat", "lon"),
+            zlib=True,
+            complevel=self.compression_level,
+            fill_value=np.float32(np.nan),
+        )
+        siconc_var.standard_name = "sea_ice_area_fraction"
+        siconc_var.long_name = "ERA5 sea-ice area fraction"
+        siconc_var.units = "1"
+        siconc_var.valid_min = np.float32(0.0)
+        siconc_var.valid_max = np.float32(1.0)
+
+        if self.lsm is not None:
+            lsm_var = nc.createVariable(
+                "lsm",
+                "f4",
+                ("lat", "lon"),
+                zlib=True,
+                complevel=self.compression_level,
+                fill_value=np.float32(np.nan),
+            )
+            lsm_var.standard_name = "land_area_fraction"
+            lsm_var.long_name = "ERA5 land-sea mask / land area fraction"
+            lsm_var.units = "1"
+            lsm_var.valid_min = np.float32(0.0)
+            lsm_var.valid_max = np.float32(1.0)
+            lsm_var[:, :] = self.lsm
+
         nc.title = "ERA5 atmospheric forcing on the ABL vertical grid"
         nc.source = "ERA5"
         nc.Conventions = "CF-1.8"
@@ -1186,6 +1406,9 @@ class DailyForcingWriter:
         qv: np.ndarray,
         exner: np.ndarray,
         density: np.ndarray,
+        sst: np.ndarray,
+        surface_pressure: np.ndarray,
+        sea_ice_cover: np.ndarray,
     ):
         time_ns = np.datetime64(time, "ns")
         day = time_ns.astype("datetime64[D]")
@@ -1212,6 +1435,14 @@ class DailyForcingWriter:
 
         for name, field in fields.items():
             self.nc.variables[name][j, :, :, :] = self._with_auxiliary_slot(field)
+
+        self.nc.variables["sst"][j, :, :] = np.asarray(sst, dtype=np.float32)
+        self.nc.variables["sp"][j, :, :] = np.asarray(
+            surface_pressure, dtype=np.float32
+        )
+        self.nc.variables["siconc"][j, :, :] = np.asarray(
+            sea_ice_cover, dtype=np.float32
+        )
 
         self.nc.sync()
         self.time_index += 1
@@ -1287,6 +1518,20 @@ def main() -> None:
     land_options = config.get("land_extrapolation", {})
     land_enabled = bool(land_options.get("enabled", True))
     ocean_lsm_max = float(land_options.get("ocean_lsm_max", 0.5))
+    extrapolate_surface_pressure = bool(
+        land_options.get("extrapolate_surface_pressure", False)
+    )
+
+    if extrapolate_surface_pressure and not land_enabled:
+        raise ValueError(
+            "land_extrapolation.extrapolate_surface_pressure=true requires "
+            "land_extrapolation.enabled=true."
+        )
+
+    ps_filter_options = config.get("surface_pressure_filter", {})
+    ps_filter_enabled = bool(ps_filter_options.get("enabled", False))
+    ps_filter_sigma = float(ps_filter_options.get("sigma_gridpoints", 1.0))
+    ps_filter_truncate = float(ps_filter_options.get("truncate", 3.0))
 
     diagnostics = config.get("diagnostics", {})
     verbose_diagnostics = bool(diagnostics.get("verbose", True))
@@ -1314,7 +1559,8 @@ def main() -> None:
     a_half, b_half = load_hybrid_coefficients(hybrid_file)
     ght, ghw, grid_attrs = read_abl_grid(abl_grid_file)
 
-    # Build the static land -> nearest ocean map once from ERA5 lsm.
+    # Build the static permanent-land -> marine map once from ERA5 lsm.
+    # Sea ice does NOT alter this atmospheric extrapolation mask.
     nearest_ocean_flat = None
     ocean_mask = None
     lat_lsm = None
@@ -1328,10 +1574,20 @@ def main() -> None:
             lat_lsm, lon_lsm, ocean_mask
         )
         land_distances = distance_km[~ocean_mask]
-        print(f"Ocean criterion       : lsm < {ocean_lsm_max}")
+        print(f"Marine criterion      : lsm < {ocean_lsm_max}")
         print(
-            f"Ocean points          : {np.count_nonzero(ocean_mask)} / {ocean_mask.size}"
+            "Surface-p land fill   : "
+            + ("enabled" if extrapolate_surface_pressure else "disabled")
         )
+        print(
+            f"Marine points         : {np.count_nonzero(ocean_mask)} / {ocean_mask.size}"
+        )
+        if ps_filter_enabled:
+            print(
+                "Surface-p filter     : masked Gaussian on ln(ps), "
+                f"sigma={ps_filter_sigma:g} grid point(s), "
+                f"truncate={ps_filter_truncate:g}"
+            )
         if land_distances.size:
             print(
                 "Nearest-ocean distance : "
@@ -1378,6 +1634,7 @@ def main() -> None:
                     lon_ref,
                     ght,
                     grid_attrs,
+                    lsm=lsm if land_enabled else None,
                     compression_level=compression_level,
                     auxiliary_surface_method=auxiliary_method,
                 )
@@ -1395,6 +1652,31 @@ def main() -> None:
             temp = to_level_lat_lon(record.t)
             qv_src_raw = to_level_lat_lon(record.q)
             surface_pressure = np.exp(field_2d(record.lnsp, name="lnsp"))
+
+            # Optional coastal smoothing of surface pressure.  The filter is
+            # applied to ln(ps), uses marine values only, and leaves permanent
+            # land undefined.  When enabled, the filtered marine pressure is
+            # also used consistently in the hybrid-pressure reconstruction.
+            if ps_filter_enabled:
+                ps_raw = surface_pressure
+                surface_pressure = masked_filter_log_surface_pressure(
+                    ps_raw,
+                    ocean_mask,
+                    lon_ref,
+                    sigma_gridpoints=ps_filter_sigma,
+                    truncate=ps_filter_truncate,
+                )
+                delta_ps = surface_pressure[ocean_mask] - ps_raw[ocean_mask]
+                if verbose_diagnostics:
+                    print(
+                        "  masked ln(ps) filter: "
+                        f"rms(delta ps)={np.sqrt(np.nanmean(delta_ps**2)):.3f} Pa, "
+                        f"max|delta ps|={np.nanmax(np.abs(delta_ps)):.3f} Pa"
+                    )
+
+            sst = field_2d(record.sst, name="sst")
+            sea_ice_cover = field_2d(record.sea_ice_cover, name="sea_ice_cover")
+            sea_ice_cover = np.clip(sea_ice_cover, 0.0, 1.0)
 
             _, p_half = compute_half_level_pressure(
                 surface_pressure,
@@ -1492,6 +1774,56 @@ def main() -> None:
                 density_tgt = extrapolate_3d_field(
                     density_tgt, ocean_mask, nearest_ocean_flat
                 )
+                marine_nan_before = int(
+                    np.count_nonzero(ocean_mask & ~np.isfinite(sst))
+                )
+                land_nan_before = int(
+                    np.count_nonzero((~ocean_mask) & ~np.isfinite(sst))
+                )
+                sst = extrapolate_sst_over_land_only(
+                    sst, lat_ref, lon_ref, ocean_mask
+                )
+                marine_nan_after = int(
+                    np.count_nonzero(ocean_mask & ~np.isfinite(sst))
+                )
+                if marine_nan_before or land_nan_before:
+                    print(
+                        "  SST missing values: "
+                        f"marine={marine_nan_before} (preserved), "
+                        f"land={land_nan_before} before fill; "
+                        f"marine after={marine_nan_after}"
+                    )
+
+                # Surface pressure output can optionally be extrapolated over
+                # permanent land using exactly the same permanent-land ->
+                # nearest-marine mapping as the atmospheric profiles.  The
+                # source field is the already filtered pressure when the
+                # masked ln(ps) filter is enabled.
+                #
+                # This extrapolation is performed only for the final surface
+                # field.  The ABL thermodynamic reconstruction above has
+                # already been completed, and exner/density over permanent
+                # land are filled from the same nearest marine column.
+                surface_pressure = np.asarray(
+                    surface_pressure,
+                    dtype=np.float32,
+                ).copy()
+
+                if extrapolate_surface_pressure:
+                    surface_pressure = extrapolate_2d_field(
+                        surface_pressure,
+                        ocean_mask,
+                        nearest_ocean_flat,
+                    )
+                else:
+                    surface_pressure[~ocean_mask] = np.nan
+
+                # Sea-ice concentration is a time-dependent property of marine
+                # grid points.  Never replace marine values from neighbouring
+                # ocean columns.  It is simply set to zero on permanent land,
+                # where sea-ice area fraction is not physically meaningful.
+                sea_ice_cover = np.asarray(sea_ice_cover, dtype=np.float32).copy()
+                sea_ice_cover[~ocean_mask] = 0.0
 
             # Stage E ---------------------------------------------------------
             writer.append(
@@ -1502,6 +1834,9 @@ def main() -> None:
                 qv=qv_tgt,
                 exner=exner_tgt,
                 density=density_tgt,
+                sst=sst,
+                surface_pressure=surface_pressure,
+                sea_ice_cover=sea_ice_cover,
             )
 
     finally:
