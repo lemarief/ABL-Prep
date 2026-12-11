@@ -1155,43 +1155,59 @@ def masked_filter_log_surface_pressure(
     return result
 
 
-def extrapolate_sst_over_land_only(
+def fill_missing_sst_nearest_valid(
     sst: np.ndarray,
     lat: np.ndarray,
     lon: np.ndarray,
-    marine_mask: np.ndarray,
-) -> np.ndarray:
-    """
-    Fill SST only over permanent land points.
+) -> tuple[np.ndarray, int, float]:
+    """Fill missing ERA5 SST values from the nearest finite ERA5 SST.
 
-    Marine ERA5 values are never replaced, including in seasonally ice-covered
-    regions.  Land targets are filled from the nearest marine grid point whose
-    ERA5 SST is finite at the current analysis time.  This preserves the local
-    seasonal sea-ice/SST information on every marine column.
+    The donor set is defined only by ``isfinite(sst)`` and is deliberately
+    independent of the land-sea-mask threshold.  Existing finite ERA5 SST
+    values are never modified.  This handles coastal mask inconsistencies
+    where ERA5 SST can be missing at a grid point even though the ABL marine
+    mask classifies that point as water.
+
+    Returns
+    -------
+    result : ndarray
+        SST with all missing values filled from the nearest finite donor.
+    n_filled : int
+        Number of values filled.
+    max_distance_km : float
+        Maximum great-circle distance to a donor among filled points.
     """
     field = np.asarray(sst, dtype=np.float64)
+    valid_source = np.isfinite(field)
+    missing = ~valid_source
+    n_filled = int(np.count_nonzero(missing))
 
-    if field.shape != marine_mask.shape:
-        raise ValueError(
-            f"SST shape {field.shape} is inconsistent with marine mask "
-            f"shape {marine_mask.shape}."
-        )
+    if n_filled == 0:
+        return np.asarray(field, dtype=np.float32).copy(), 0, 0.0
 
-    valid_source = marine_mask & np.isfinite(field)
     if not np.any(valid_source):
         raise RuntimeError(
-            "No finite marine SST values are available for this ERA5 time."
+            "No finite ERA5 SST values are available for this analysis time."
         )
 
-    nearest_valid_flat, _ = build_nearest_ocean_map(lat, lon, valid_source)
+    nearest_valid_flat, distance_km = build_nearest_ocean_map(
+        lat, lon, valid_source
+    )
 
     result = np.asarray(field, dtype=np.float32).copy()
     flat = result.ravel()
-    land_indices = np.flatnonzero(~marine_mask.ravel())
-    source_indices = nearest_valid_flat.ravel()[land_indices]
-    flat[land_indices] = flat[source_indices]
+    missing_indices = np.flatnonzero(missing.ravel())
+    source_indices = nearest_valid_flat.ravel()[missing_indices]
+    flat[missing_indices] = flat[source_indices]
 
-    return result
+    max_distance_km = float(np.max(distance_km.ravel()[missing_indices]))
+
+    if np.any(~np.isfinite(result)):
+        raise RuntimeError(
+            "SST nearest-neighbour filling left non-finite values."
+        )
+
+    return result, n_filled, max_distance_km
 
 
 # -----------------------------------------------------------------------------
@@ -1312,7 +1328,7 @@ class DailyForcingWriter:
             fill_value=np.float32(np.nan),
         )
         sst_var.standard_name = "sea_surface_temperature"
-        sst_var.long_name = "ERA5 sea-surface temperature; marine values preserved, land filled from nearest valid marine SST"
+        sst_var.long_name = "ERA5 sea-surface temperature; missing values filled from nearest finite ERA5 SST"
         sst_var.units = "K"
 
         sp_var = nc.createVariable(
@@ -1774,24 +1790,17 @@ def main() -> None:
                 density_tgt = extrapolate_3d_field(
                     density_tgt, ocean_mask, nearest_ocean_flat
                 )
-                marine_nan_before = int(
-                    np.count_nonzero(ocean_mask & ~np.isfinite(sst))
+                sst, n_sst_filled, max_sst_fill_distance_km = (
+                    fill_missing_sst_nearest_valid(
+                        sst, lat_ref, lon_ref
+                    )
                 )
-                land_nan_before = int(
-                    np.count_nonzero((~ocean_mask) & ~np.isfinite(sst))
-                )
-                sst = extrapolate_sst_over_land_only(
-                    sst, lat_ref, lon_ref, ocean_mask
-                )
-                marine_nan_after = int(
-                    np.count_nonzero(ocean_mask & ~np.isfinite(sst))
-                )
-                if marine_nan_before or land_nan_before:
+                if n_sst_filled:
                     print(
-                        "  SST missing values: "
-                        f"marine={marine_nan_before} (preserved), "
-                        f"land={land_nan_before} before fill; "
-                        f"marine after={marine_nan_after}"
+                        "  SST nearest-valid fill: "
+                        f"{n_sst_filled} points, "
+                        f"max donor distance={max_sst_fill_distance_km:.2f} km; "
+                        f"remaining NaNs={np.count_nonzero(~np.isfinite(sst))}"
                     )
 
                 # Surface pressure output can optionally be extrapolated over
