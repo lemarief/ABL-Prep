@@ -1,0 +1,31 @@
+{
+  "input_dir": "../final",
+  "file_pattern": "ABL_ERA5_y????m??d??.nc",
+  "abl_grid": "../vgrid/dom_cfg_abl.nc",
+  "bulk_library": "./libecmwf_bulk.so",
+  "tke_library": "./libabl_tke.so",
+  "bulk": {
+    "niter": 5,
+    "sea_ice_treatment": "ignore",
+    "sea_ice_freezing_temperature": 271.35,
+    "sea_ice_threshold": 0.0
+  },
+  "tke": {
+    "nn_amxl": 1,
+    "dt": 60.0,
+    "Ceps": 0.845,
+    "Cm": 0.1260,
+    "Ct": 0.1430,
+    "Ce": 0.34,
+    "Rod": 0.15,
+    "Ric": 0.143,
+    "maxiter": 360,
+    "miniter": 2,
+    "atol": 1e-07,
+    "rtol": 1e-03
+  },
+  "io": {
+    "latitude_chunk": 32,
+    "compression_level": 2
+  }
+}
