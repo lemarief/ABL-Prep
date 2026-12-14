@@ -1,0 +1,19 @@
+{
+  "input_dir": "../final",
+  "file_pattern": "ABL_ERA5_*.nc",
+  "pressure_gradient": {
+    "output_mode": "geostrophic_wind",
+    "cp": 1005.0,
+    "rd": 287.05,
+    "rv": 461.495,
+    "earth_radius": 6371000.0,
+    "ocean_lsm_max": 0.5,
+    "overwrite": false,
+    "omega": 7.292115e-05,
+    "min_abs_f": 2e-05,
+    "smoothing": {
+      "enabled": true,
+      "length_scale_km": 50.0
+    }
+  }
+}
