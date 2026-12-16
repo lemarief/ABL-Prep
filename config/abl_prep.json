@@ -1,0 +1,93 @@
+{
+  "mode": "ABL3d",
+  "paths": {
+    "era5_config": "era5.json",
+    "hybrid_coefficients": "../data/era5_l137_hybrid_coefficients.npz",
+    "abl_grid": "../final/dom_cfg_abl.nc",
+    "output_dir": "../final",
+    "bulk_library": "../turb/libecmwf_bulk.so",
+    "tke_library": "../turb/libabl_tke.so"
+  },
+  "vertical_grid": {
+    "jpka": 50,
+    "hmax": 2000.0,
+    "hc": 400.0,
+    "theta_s": 2.5,
+    "force_z1": true,
+    "z1": 10.0
+  },
+  "vertical_remapping": {
+    "theta": "conservative_monotone_plm",
+    "qv": "conservative_monotone_plm",
+    "u": "pchip",
+    "v": "pchip",
+    "qv_floor": 0.0
+  },
+  "thermodynamics": {
+    "mixture": "dry_air_plus_water_vapour",
+    "phase_change": false,
+    "exner_location": "ght",
+    "density_location": "ght"
+  },
+  "land_extrapolation": {
+    "enabled": true,
+    "method": "nearest_ocean",
+    "ocean_lsm_max": 0.5,
+    "extrapolate_surface_pressure": true
+  },
+  "surface_pressure_filter": {
+    "enabled": true,
+    "sigma_gridpoints": 1.5,
+    "truncate": 3.0
+  },
+  "output": {
+    "one_file_per_day": true,
+    "auxiliary_surface_method": "copy_first_level",
+    "float_precision": "float32",
+    "compression": true,
+    "compression_level": 2,
+    "time_unlimited": true,
+    "overwrite": false,
+    "keep_intermediate_files": false
+  },
+  "diagnostics": {
+    "verbose": true
+  },
+  "ABL1d": {
+    "horizontal_pressure_forcing": {
+      "output_mode": "geostrophic_wind",
+      "omega": 7.292115e-05,
+      "min_abs_f": 2e-05,
+      "smoothing": {
+        "enabled": true,
+        "length_scale_km": 50.0
+      }
+    }
+  },
+  "ABL3d": {
+    "write_diagnostics": false,
+    "bulk": {
+      "niter": 5,
+      "sea_ice_treatment": "ignore",
+      "sea_ice_freezing_temperature": 271.35,
+      "sea_ice_threshold": 0.0
+    },
+    "tke": {
+      "nn_amxl": 1,
+      "dt": 60.0,
+      "Ceps": 0.845,
+      "Cm": 0.126,
+      "Ct": 0.143,
+      "Ce": 0.34,
+      "Rod": 0.15,
+      "Ric": 0.143,
+      "maxiter": 360,
+      "miniter": 2,
+      "atol": 1e-07,
+      "rtol": 0.001
+    },
+    "io": {
+      "latitude_chunk": 32
+    }
+  }
+}
