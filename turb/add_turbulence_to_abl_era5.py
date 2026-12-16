@@ -213,7 +213,7 @@ def parse_args():
     parser.add_argument(
         "config",
         nargs="?",
-        default="turbulence.json",
+        default=DEFAULT_CONFIG,
     )
     return parser.parse_args()
 
@@ -728,15 +728,18 @@ def process_file(
                 print("no latitude bands processed")
 
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from abl_config import stage_config, DEFAULT_CONFIG
+
 def main():
     args = parse_args()
 
     config_file = Path(
         args.config
     ).resolve()
-    config = load_json(
-        config_file
-    )
+    config = stage_config(config_file, "turbulence")
     base_dir = config_file.parent
 
     input_dir = resolve(
