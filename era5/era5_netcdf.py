@@ -727,17 +727,17 @@ def main() -> None:
     Command-line entry point.
     """
 
-    config_file = Path(
-        "era5.json"
-    )
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("config", nargs="?", default=Path(__file__).resolve().parents[1] / "config/era5.json")
+    config_file = Path(parser.parse_args().config).resolve()
 
     config = load_config(
         config_file
     )
 
-    download_era5(
-        config
-    )
+    config["output_dir"] = str((config_file.parent / config["output_dir"]).resolve())
+    download_era5(config)
 
 
 if __name__ == "__main__":

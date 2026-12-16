@@ -55,7 +55,7 @@ OMEGA_DEFAULT = 7.2921150e-5
 
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument("config", help="JSON configuration file")
+    p.add_argument("config", nargs="?", default=DEFAULT_CONFIG, help="JSON configuration file")
     return p.parse_args()
 
 
@@ -388,14 +388,14 @@ def process_file(path, cfg):
         lon2d, lat2d = np.meshgrid(lon, lat)
 
         if output_mode == "pressure_gradient":
-            out_x_name = "pgfx"
-            out_y_name = "pgfy"
+            out_x_name = "uhpg"
+            out_y_name = "vhpg"
             out_x_long = "large-scale cp*theta_v*d(exner)/dx"
             out_y_long = "large-scale cp*theta_v*d(exner)/dy"
             out_units = "m s-2"
         else:
-            out_x_name = "ugst"
-            out_y_name = "vgst"
+            out_x_name = "uhpg"
+            out_y_name = "vhpg"
             out_x_long = "large-scale geostrophic zonal wind"
             out_y_long = "large-scale geostrophic meridional wind"
             out_units = "m s-1"
@@ -419,6 +419,14 @@ def process_file(path, cfg):
             else ensure_output_variable(nc, out_y_name, exnr_var, out_y_long)
         )
 
+        nc.horizontal_pressure_forcing = output_mode
+        for var, long_name in ((out_x_var, out_x_long), (out_y_var, out_y_long)):
+            var.long_name = long_name
+            var.sign_convention = ("Stored without minus sign; momentum acceleration is negative"
+                                   if output_mode == "pressure_gradient" else "Geostrophic wind component")
+            for attr in ("omega", "min_abs_f", "exner_smoothing_length_km"):
+                if attr in var.ncattrs():
+                    var.delncattr(attr)
         out_x_var.units = out_units
         out_y_var.units = out_units
         out_x_var.cp = cp
@@ -557,12 +565,12 @@ def process_file(path, cfg):
 
         if output_mode == "pressure_gradient":
             diagnostic_text = (
-                "pgfx,pgfy = cp*theta_v*horizontal_gradient(exnr); "
+                "uhpg,vhpg = cp*theta_v*horizontal_gradient(exnr); "
                 "marine diagnosis followed by nearest-marine land extrapolation"
             )
         else:
             diagnostic_text = (
-                "ugst,vgst from geostrophic balance applied after the smoothed "
+                "uhpg,vhpg from geostrophic balance applied after the smoothed "
                 "marine pressure-gradient diagnostic; nearest-marine land "
                 "extrapolation; equatorial band excluded where |f| < min_abs_f"
             )
@@ -571,9 +579,14 @@ def process_file(path, cfg):
     print("  done")
 
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from abl_config import stage_config, DEFAULT_CONFIG
+
 def main():
     args = parse_args()
-    cfg = load_config(args.config)
+    cfg = stage_config(args.config, "pressure")
 
     input_dir = Path(cfg.get("input_dir", ".")).expanduser()
     pattern = cfg.get("file_pattern", "ABL_ERA5_*.nc")

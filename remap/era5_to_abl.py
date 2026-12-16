@@ -78,7 +78,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "config",
         nargs="?",
-        default="era5_to_abl.json",
+        default=DEFAULT_CONFIG,
         help="ERA5-to-ABL JSON configuration file.",
     )
     return parser.parse_args()
@@ -1493,11 +1493,16 @@ def print_remap_diagnostics(
 # Main unified pipeline
 # -----------------------------------------------------------------------------
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from abl_config import stage_config, DEFAULT_CONFIG
+
 def main() -> None:
     args = parse_args()
 
     config_file = Path(args.config).resolve()
-    config = load_json(config_file)
+    config = stage_config(config_file, "remap")
     validate_config(config)
     base_dir = config_file.parent
 

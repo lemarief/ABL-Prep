@@ -367,10 +367,17 @@ def load_config(filename: str | Path) -> dict:
         return json.load(file)
 
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from abl_config import stage_config, DEFAULT_CONFIG
+
 def main() -> None:
     """Command-line entry point."""
-    config_file = Path("vgrid.json")
-    config = load_config(config_file)
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("config", nargs="?", default=DEFAULT_CONFIG)
+    config = stage_config(parser.parse_args().config, "grid")
 
     ght, ghw, e3t, e3w, theta_s = init_target_grid(
         jpka=config["jpka"],
