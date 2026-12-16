@@ -1,2 +1,16 @@
+# Generated NetCDF files
 *.nc
+
+# Python and Numba caches
 __pycache__/
+*.py[cod]
+*.nbc
+*.nbi
+
+# Compiled Fortran libraries and objects
+*.so
+*.o
+*.mod
+
+# Python virtual environments
+.venv/
